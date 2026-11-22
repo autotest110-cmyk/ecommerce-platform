@@ -10,8 +10,27 @@ const cloudinary = require("../config/cloudinary");
 const upload = require("../middleware/upload");
 
 /* ===============================
+   🔹 GENDER VALIDATION HELPER
+================================ */
+
+const ALLOWED_GENDERS = ["men", "women", "unisex", "kids"];
+
+const normalizeGender = (gender, defaultValue = "unisex") => {
+  const value = String(gender ?? defaultValue)
+    .trim()
+    .toLowerCase();
+
+  if (!ALLOWED_GENDERS.includes(value)) {
+    return null;
+  }
+
+  return value;
+};
+
+/* ===============================
    🔹 CREATE PRODUCT
 ================================ */
+
 router.post(
   "/",
   auth,
@@ -30,20 +49,41 @@ router.post(
         variants,
       } = req.body;
 
-      if (!name || !price || !category) {
+      if (!name || !description || !price || !category) {
         return res.status(400).json({
-          message: "Name, price and category are required",
+          message: "Name, description, price and category are required",
         });
       }
 
       // Validate gender
-      const allowedGenders = ["men", "women", "unisex", "kids"];
-      const productGender = gender || "unisex";
+      const productGender = normalizeGender(gender);
 
-      if (!allowedGenders.includes(productGender)) {
+      if (!productGender) {
         return res.status(400).json({
           message: "Invalid gender. Use men, women, unisex or kids.",
         });
+      }
+
+      // Parse variants safely
+      let parsedVariants = [];
+
+      if (variants) {
+        try {
+          parsedVariants =
+            typeof variants === "string"
+              ? JSON.parse(variants)
+              : variants;
+
+          if (!Array.isArray(parsedVariants)) {
+            return res.status(400).json({
+              message: "Variants must be an array.",
+            });
+          }
+        } catch (error) {
+          return res.status(400).json({
+            message: "Invalid variants JSON.",
+          });
+        }
       }
 
       let photo = "";
@@ -68,26 +108,35 @@ router.post(
       }
 
       const product = new Product({
-        name,
+        name: name.trim(),
         description,
-        price,
-        quantity,
+        price: Number(price),
+        quantity: quantity !== undefined ? Number(quantity) : 0,
         category,
+
         isFeatured:
           isFeatured === "true" || isFeatured === true,
+
         gender: productGender,
+
         photo,
         public_id,
-        variants: variants ? JSON.parse(variants) : [],
+
+        variants: parsedVariants,
       });
 
       await product.save();
 
-      res.status(201).json(product);
+      res.status(201).json({
+        message: "Product created successfully",
+        product,
+      });
     } catch (err) {
       console.error("CREATE ERROR:", err);
+
       res.status(500).json({
         message: "Create failed",
+        error: err.message,
       });
     }
   }
@@ -96,12 +145,14 @@ router.post(
 /* ===============================
    🔹 GET ALL PRODUCTS
 ================================ */
+
 router.get("/", auth, adminAuth, async (req, res) => {
   try {
     const products = await Product.find().populate("category");
     res.json(products);
   } catch (err) {
     console.error("FETCH PRODUCTS ERROR:", err);
+
     res.status(500).json({
       message: "Failed to fetch products",
     });
@@ -111,6 +162,7 @@ router.get("/", auth, adminAuth, async (req, res) => {
 /* ===============================
    🔹 GET SINGLE PRODUCT
 ================================ */
+
 router.get("/:id", auth, adminAuth, async (req, res) => {
   try {
     const product = await Product.findById(req.params.id).populate(
@@ -126,6 +178,7 @@ router.get("/:id", auth, adminAuth, async (req, res) => {
     res.json(product);
   } catch (err) {
     console.error("FETCH PRODUCT ERROR:", err);
+
     res.status(500).json({
       message: "Failed to fetch product",
     });
@@ -135,6 +188,7 @@ router.get("/:id", auth, adminAuth, async (req, res) => {
 /* ===============================
    🔹 UPDATE PRODUCT
 ================================ */
+
 router.put(
   "/:id",
   auth,
@@ -162,16 +216,22 @@ router.put(
       } = req.body;
 
       // Update basic fields
-      if (name !== undefined) product.name = name;
+      if (name !== undefined && name.trim() !== "") {
+        product.name = name.trim();
+      }
+
       if (description !== undefined) {
         product.description = description;
       }
+
       if (price !== undefined && price !== "") {
-        product.price = price;
+        product.price = Number(price);
       }
+
       if (quantity !== undefined && quantity !== "") {
-        product.quantity = quantity;
+        product.quantity = Number(quantity);
       }
+
       if (category !== undefined && category !== "") {
         product.category = category;
       }
@@ -181,22 +241,39 @@ router.put(
           isFeatured === "true" || isFeatured === true;
       }
 
-      // Update gender
+      // Update gender only when supplied
       if (gender !== undefined && gender !== "") {
-        const allowedGenders = [
-          "men",
-          "women",
-          "unisex",
-          "kids",
-        ];
+        const productGender = normalizeGender(gender, "");
 
-        if (!allowedGenders.includes(gender)) {
+        if (!productGender) {
           return res.status(400).json({
             message: "Invalid gender. Use men, women, unisex or kids.",
           });
         }
 
-        product.gender = gender;
+        product.gender = productGender;
+      }
+
+      // Parse and update variants
+      if (variants !== undefined) {
+        try {
+          const parsedVariants =
+            typeof variants === "string"
+              ? JSON.parse(variants)
+              : variants;
+
+          if (!Array.isArray(parsedVariants)) {
+            return res.status(400).json({
+              message: "Variants must be an array.",
+            });
+          }
+
+          product.variants = parsedVariants;
+        } catch (error) {
+          return res.status(400).json({
+            message: "Invalid variants JSON.",
+          });
+        }
       }
 
       // Upload new image to Cloudinary
@@ -213,7 +290,7 @@ router.put(
           stream.end(req.file.buffer);
         });
 
-        // Delete previous image after new upload succeeds
+        // Delete previous image after successful upload
         if (product.public_id) {
           await cloudinary.uploader.destroy(product.public_id);
         }
@@ -222,20 +299,18 @@ router.put(
         product.public_id = result.public_id;
       }
 
-      // Update variants
-      if (variants !== undefined) {
-        product.variants = variants
-          ? JSON.parse(variants)
-          : [];
-      }
-
       await product.save();
 
-      res.json(product);
+      res.json({
+        message: "Product updated successfully",
+        product,
+      });
     } catch (err) {
       console.error("UPDATE ERROR:", err);
+
       res.status(500).json({
         message: "Update failed",
+        error: err.message,
       });
     }
   }
@@ -244,6 +319,7 @@ router.put(
 /* ===============================
    🔹 DELETE PRODUCT
 ================================ */
+
 router.delete("/:id", auth, adminAuth, async (req, res) => {
   try {
     const product = await Product.findById(req.params.id);
@@ -265,6 +341,7 @@ router.delete("/:id", auth, adminAuth, async (req, res) => {
     });
   } catch (err) {
     console.error("DELETE PRODUCT ERROR:", err);
+
     res.status(500).json({
       message: "Product delete failed",
     });
