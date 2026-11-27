@@ -1,12 +1,35 @@
 const mongoose = require("mongoose");
 
+
 const addressSchema = new mongoose.Schema({
-  fullName: String,
-  address: String,
-  city: String,
-  postalCode: String,
-  country: String,
-  phone: String, // ✅ NEW
+  fullName: {
+    type: String,
+    trim: true,
+  },
+  address: {
+    type: String,
+    trim: true,
+  },
+  city: {
+    type: String,
+    trim: true,
+  },
+  state: {
+    type: String,
+    trim: true,
+  },
+  postalCode: {
+    type: String,
+    trim: true,
+  },
+  country: {
+    type: String,
+    trim: true,
+  },
+  phone: {
+    type: String,
+    trim: true,
+  },
 });
 
 const UserSchema = new mongoose.Schema(
