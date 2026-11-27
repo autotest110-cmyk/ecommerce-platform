@@ -46,6 +46,14 @@ const UserSchema = new mongoose.Schema(
     },
     otp: String,
     otpExpires: Date,
+    resetPasswordToken: {
+  type: String,
+  default: undefined,
+},
+resetPasswordExpires: {
+  type: Date,
+  default: undefined,
+},
 
     isBlocked: {
       type: Boolean,

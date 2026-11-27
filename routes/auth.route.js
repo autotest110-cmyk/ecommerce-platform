@@ -7,6 +7,7 @@ const auth = require('../middleware/auth');
 const User = require('../models/User');
 const sendEmail = require("../utils/sendEmail");
 const Product = require('../models/Product');
+const crypto = require("crypto");
 
 /* ===============================
    GET CURRENT USER
@@ -338,5 +339,172 @@ router.delete('/wishlist/:productId', auth, async (req, res) => {
   }
 });
 
+
+/* ===============================
+   FORGOT PASSWORD
+================================ */
+
+router.post("/forgot-password", async (req, res) => {
+  try {
+    const { email } = req.body;
+
+    if (!email) {
+      return res.status(400).json({
+        message: "Email is required",
+      });
+    }
+
+    const user = await User.findOne({
+      email: email.trim().toLowerCase(),
+      isVerified: true,
+    });
+
+    // Always return the same response to avoid revealing
+    // whether an email address has an account.
+    const successMessage =
+      "If an account exists with this email, a password reset link has been sent.";
+
+    if (!user) {
+      return res.json({ message: successMessage });
+    }
+
+    // Generate a secure random token
+    const resetToken = crypto.randomBytes(32).toString("hex");
+
+    // Store only the hashed token in MongoDB
+    user.resetPasswordToken = crypto
+      .createHash("sha256")
+      .update(resetToken)
+      .digest("hex");
+
+    // Token expires after 15 minutes
+    user.resetPasswordExpires = Date.now() + 15 * 60 * 1000;
+
+    await user.save();
+
+    // Frontend reset password URL
+    const resetUrl =
+      `${process.env.FRONTEND_URL}/reset-password?token=${resetToken}`;
+
+    try {
+      await sendEmail({
+        to: user.email,
+        subject: "Reset Your Trendverse Password",
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 550px; margin: auto; padding: 25px;">
+            <h2 style="color: #FF3F6C;">Trendverse Password Reset</h2>
+
+            <p>Hello ${user.name},</p>
+
+            <p>We received a request to reset your password.</p>
+
+            <p>Click the button below to create a new password:</p>
+
+            <a
+              href="${resetUrl}"
+              style="
+                display: inline-block;
+                background: #FF3F6C;
+                color: white;
+                padding: 12px 25px;
+                text-decoration: none;
+                border-radius: 6px;
+                font-weight: bold;
+              "
+            >
+              Reset Password
+            </a>
+
+            <p style="margin-top: 25px;">
+              This link expires in 15 minutes.
+            </p>
+
+            <p>If you did not request this, you can ignore this email.</p>
+
+            <p>Regards,<br/>Trendverse Team</p>
+          </div>
+        `,
+      });
+    } catch (emailError) {
+      // Invalidate the token if the email could not be sent
+      user.resetPasswordToken = undefined;
+      user.resetPasswordExpires = undefined;
+      await user.save();
+
+      throw emailError;
+    }
+
+    res.json({ message: successMessage });
+
+  } catch (error) {
+    console.error("FORGOT PASSWORD ERROR:", error);
+
+    res.status(500).json({
+      message: "Unable to process your request. Please try again later.",
+    });
+  }
+});
+
+
+/* ===============================
+   RESET PASSWORD
+================================ */
+
+router.post("/reset-password", async (req, res) => {
+  try {
+    const { token, password } = req.body;
+
+    if (!token || !password) {
+      return res.status(400).json({
+        message: "Token and new password are required",
+      });
+    }
+
+    if (password.length < 8) {
+      return res.status(400).json({
+        message: "Password must be at least 8 characters long",
+      });
+    }
+
+    // Hash the token received from frontend
+    const hashedToken = crypto
+      .createHash("sha256")
+      .update(token)
+      .digest("hex");
+
+    // Find user with a valid, unexpired reset token
+    const user = await User.findOne({
+      resetPasswordToken: hashedToken,
+      resetPasswordExpires: { $gt: Date.now() },
+    });
+
+    if (!user) {
+      return res.status(400).json({
+        message: "Password reset link is invalid or expired",
+      });
+    }
+
+    // Hash the new password
+    user.password = await bcrypt.hash(password, 10);
+
+    // Remove token so it cannot be reused
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpires = undefined;
+
+    await user.save();
+
+    res.json({
+      success: true,
+      message: "Password reset successfully. Please login with your new password.",
+    });
+
+  } catch (error) {
+    console.error("RESET PASSWORD ERROR:", error);
+
+    res.status(500).json({
+      message: "Unable to reset password. Please try again.",
+    });
+  }
+});
 
 module.exports = router;
